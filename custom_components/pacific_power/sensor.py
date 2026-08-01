@@ -1,4 +1,5 @@
-"""Support for Rocky Mountain Power sensors."""
+"""Support for Pacific Power sensors."""
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -19,27 +20,29 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import RockyMountainPowerCoordinator
-from .rocky_mountain_power import Forecast
+from .coordinator import PacificPowerCoordinator
+from .pacific_power import Forecast
 
 
 @dataclass
-class RockyMountainPowerEntityDescriptionMixin:
+class PacificPowerEntityDescriptionMixin:
     """Mixin values for required keys."""
 
     value_fn: Callable[[Forecast], StateType]
 
 
 @dataclass
-class RockyMountainPowerEntityDescription(SensorEntityDescription, RockyMountainPowerEntityDescriptionMixin):
-    """Class describing Rocky Mountain Power sensors entities."""
+class PacificPowerEntityDescription(
+    SensorEntityDescription, PacificPowerEntityDescriptionMixin
+):
+    """Class describing Pacific Power sensors entities."""
 
 
 # suggested_display_precision=0 for all sensors since
-# Rocky Mountain Power provides 0 decimal points for all these.
-# (for the statistics in the energy dashboard Rocky Mountain Power does provide decimal points)
-ELEC_SENSORS: tuple[RockyMountainPowerEntityDescription, ...] = (
-    RockyMountainPowerEntityDescription(
+# Pacific Power provides 0 decimal points for all these.
+# (for the statistics in the energy dashboard Pacific Power does provide decimal points)
+ELEC_SENSORS: tuple[PacificPowerEntityDescription, ...] = (
+    PacificPowerEntityDescription(
         key="elec_forecasted_cost",
         name="Current bill forecasted cost",
         device_class=SensorDeviceClass.MONETARY,
@@ -48,7 +51,7 @@ ELEC_SENSORS: tuple[RockyMountainPowerEntityDescription, ...] = (
         suggested_display_precision=0,
         value_fn=lambda data: data.forecasted_cost,
     ),
-    RockyMountainPowerEntityDescription(
+    PacificPowerEntityDescription(
         key="elec_forecasted_cost_low",
         name="Current bill forecasted cost low",
         device_class=SensorDeviceClass.MONETARY,
@@ -57,7 +60,7 @@ ELEC_SENSORS: tuple[RockyMountainPowerEntityDescription, ...] = (
         suggested_display_precision=0,
         value_fn=lambda data: data.forecasted_cost_low,
     ),
-    RockyMountainPowerEntityDescription(
+    PacificPowerEntityDescription(
         key="elec_forecasted_cost_high",
         name="Current bill forecasted cost high",
         device_class=SensorDeviceClass.MONETARY,
@@ -66,7 +69,7 @@ ELEC_SENSORS: tuple[RockyMountainPowerEntityDescription, ...] = (
         suggested_display_precision=0,
         value_fn=lambda data: data.forecasted_cost_high,
     ),
-    RockyMountainPowerEntityDescription(
+    PacificPowerEntityDescription(
         key="elec_current_bill_energy_consumption",
         name="Current bill energy consumption",
         device_class=SensorDeviceClass.ENERGY,
@@ -81,24 +84,24 @@ ELEC_SENSORS: tuple[RockyMountainPowerEntityDescription, ...] = (
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    """Set up the Rocky Mountain Power sensor."""
+    """Set up the Pacific Power sensor."""
 
-    coordinator: RockyMountainPowerCoordinator = hass.data[DOMAIN][entry.entry_id]
-    entities: list[RockyMountainPowerSensor] = []
+    coordinator: PacificPowerCoordinator = hass.data[DOMAIN][entry.entry_id]
+    entities: list[PacificPowerSensor] = []
     forecasts = coordinator.data.values()
     for forecast in forecasts:
-        device_id = f"rocky_mountain_power_{forecast.account.utility_account_id}"
+        device_id = f"pacific_power_{forecast.account.utility_account_id}"
         device = DeviceInfo(
             identifiers={(DOMAIN, device_id)},
             name=f"Electric account {forecast.account.utility_account_id}",
-            manufacturer="Rocky Mountain Power",
-            model="Rocky Mountain Power",
+            manufacturer="Pacific Power",
+            model="Pacific Power",
             entry_type=DeviceEntryType.SERVICE,
         )
-        sensors: tuple[RockyMountainPowerEntityDescription, ...] = ELEC_SENSORS
+        sensors: tuple[PacificPowerEntityDescription, ...] = ELEC_SENSORS
         for sensor in sensors:
             entities.append(
-                RockyMountainPowerSensor(
+                PacificPowerSensor(
                     coordinator,
                     sensor,
                     forecast.account.utility_account_id,
@@ -110,15 +113,15 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class RockyMountainPowerSensor(CoordinatorEntity[RockyMountainPowerCoordinator], SensorEntity):
-    """Representation of an Rocky Mountain Power sensor."""
+class PacificPowerSensor(CoordinatorEntity[PacificPowerCoordinator], SensorEntity):
+    """Representation of a Pacific Power sensor."""
 
-    entity_description: RockyMountainPowerEntityDescription
+    entity_description: PacificPowerEntityDescription
 
     def __init__(
         self,
-        coordinator: RockyMountainPowerCoordinator,
-        description: RockyMountainPowerEntityDescription,
+        coordinator: PacificPowerCoordinator,
+        description: PacificPowerEntityDescription,
         utility_account_id: str,
         device: DeviceInfo,
         device_id: str,

@@ -1,29 +1,67 @@
-"""Implementation of Rocky Mountain Power API."""
+"""Implementation of Pacific Power API."""
+
 from __future__ import annotations
 
 import base64
-import html
-import locale
 import dataclasses
-from datetime import date, datetime, time as datetime_time, timedelta
-from enum import Enum
+import html
 import json
 import logging
 import re
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as datetime_time
+from enum import Enum
 from http.cookiejar import CookieJar
-from typing import Any, Optional
+from typing import Any
 from urllib import error, parse, request
+from zoneinfo import ZoneInfo
 
-import arrow
-
-_LOGGER = logging.getLogger(__file__)
-DEBUG_LOG_RESPONSE = False
-locale.setlocale(locale.LC_ALL, "en_US")
+_LOGGER = logging.getLogger(__name__)
 
 
 def _b64decode(value: str) -> bytes:
     """Decode padded or unpadded base64 text."""
     return base64.b64decode(value + "=" * (-len(value) % 4))
+
+
+def _local_midnight(value: date, timezone: str) -> datetime:
+    """Return midnight for a date in the utility's local timezone."""
+    return datetime.combine(value, datetime_time.min, tzinfo=ZoneInfo(timezone))
+
+
+def _local_today(timezone: str) -> date:
+    """Return today's date in the utility's local timezone."""
+    return datetime.now(ZoneInfo(timezone)).date()
+
+
+def _parse_currency(value: Any) -> float | None:
+    """Parse a dollar amount without changing the process-wide locale."""
+    cleaned = str(value or "").strip().replace("$", "").replace(",", "")
+    if not cleaned:
+        return None
+    try:
+        return float(cleaned) or None
+    except ValueError:
+        return None
+
+
+def _parse_interval_end(read_date: str, read_time: str, timezone: str) -> datetime:
+    """Parse an interval end time, including the provider's 24:00 notation."""
+    interval_date = date.fromisoformat(read_date)
+    normalized_time = read_time
+    if normalized_time.startswith("24:"):
+        interval_date += timedelta(days=1)
+        normalized_time = f"00:{normalized_time[3:]}"
+    return datetime.combine(
+        interval_date,
+        datetime_time.fromisoformat(normalized_time),
+        tzinfo=ZoneInfo(timezone),
+    )
+
+
+def _subtract_elapsed(value: datetime, delta: timedelta) -> datetime:
+    """Subtract elapsed time without creating a nonexistent local wall time."""
+    return (value.astimezone(UTC) - delta).astimezone(value.tzinfo)
 
 
 def _lookup(value: Any, key: str) -> Any:
@@ -57,14 +95,17 @@ def _first(value: dict[str, Any], dotted_path: str) -> dict[str, Any]:
     return {}
 
 
-class RockyMountainPowerUtility:
-    """HTTP client for the Rocky Mountain Power web app."""
+class PacificPowerUtility:
+    """HTTP client for the Pacific Power web app."""
 
-    BASE_URL = "https://csapps.rockymountainpower.net"
-    LOGIN_URL = "https://csapps.rockymountainpower.net/idm/login"
-    AUTHORIZE_URL = "https://csapps.rockymountainpower.net/oauth2/authorization/B2C_1A_PAC_SIGNIN"
-    B2C_BASE_URL = "https://login.csapps.rockymountainpower.net"
-    TZ = "America/Denver"
+    BASE_URL = "https://csapps.pacificpower.net"
+    LOGIN_URL = "https://csapps.pacificpower.net/idm/login"
+    AUTHORIZE_URL = (
+        "https://csapps.pacificpower.net/oauth2/authorization/B2C_1A_PAC_SIGNIN"
+    )
+    B2C_BASE_URL = "https://login.csapps.pacificpower.net"
+    SUBSIDIARY = "PacificPower"
+    TZ = "America/Los_Angeles"
 
     def __init__(self) -> None:
         self.user_id = None
@@ -136,16 +177,18 @@ class RockyMountainPowerUtility:
             self._request("GET", confirmed_url, headers={"Referer": authorize_url})
             self._request("GET", f"{self.BASE_URL}/secure/my-account/dashboard")
 
-            me = self._encrypted_post("/api/user/me", {})
+            me = self._encrypted_post("/api/user/me", None)
             self.user_id = me.get("id") or me.get("userId")
-            self.web_user_id = me.get("webUserId") or me.get("webUserID") or self.user_id
+            self.web_user_id = (
+                me.get("webUserId") or me.get("webUserID") or self.user_id
+            )
 
             accounts = self._encrypted_post(
                 "/api/self-service/getAccountList",
                 {
                     "getAccountListRequestBody": {
                         "request": {"webUserID": self.web_user_id},
-                        "domain": {"pacifiCorpSubsidiary": "RockyMountainPower"},
+                        "domain": {"pacifiCorpSubsidiary": self.SUBSIDIARY},
                     }
                 },
             )
@@ -191,8 +234,12 @@ class RockyMountainPowerUtility:
         from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-        self._signing_key = rsa.generate_private_key(public_exponent=65537, key_size=4096)
-        self._encryption_key = rsa.generate_private_key(public_exponent=65537, key_size=4096)
+        self._signing_key = rsa.generate_private_key(
+            public_exponent=65537, key_size=4096
+        )
+        self._encryption_key = rsa.generate_private_key(
+            public_exponent=65537, key_size=4096
+        )
         signing_pub = self._signing_key.public_key().public_bytes(
             serialization.Encoding.DER,
             serialization.PublicFormat.SubjectPublicKeyInfo,
@@ -201,11 +248,7 @@ class RockyMountainPowerUtility:
             serialization.Encoding.DER,
             serialization.PublicFormat.SubjectPublicKeyInfo,
         )
-        body = (
-            base64.b64encode(signing_pub)
-            + b":"
-            + base64.b64encode(encryption_pub)
-        )
+        body = base64.b64encode(signing_pub) + b":" + base64.b64encode(encryption_pub)
         response = self._request(
             "POST",
             f"{self.BASE_URL}/idm/handshake",
@@ -228,7 +271,9 @@ class RockyMountainPowerUtility:
             ),
         )
 
-    def _encrypted_post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def _encrypted_post(
+        self, path: str, payload: dict[str, Any] | None
+    ) -> dict[str, Any]:
         import os
 
         from cryptography.hazmat.primitives import hashes
@@ -237,9 +282,11 @@ class RockyMountainPowerUtility:
 
         if self._aes_key is None or self._signing_key is None:
             raise CannotConnect
-        _LOGGER.debug("Rocky Mountain Power encrypted POST %s", path)
+        _LOGGER.debug("Pacific Power encrypted POST %s", path)
         plaintext = json.dumps(payload, separators=(",", ":")).encode()
-        signature = self._signing_key.sign(plaintext, padding.PKCS1v15(), hashes.SHA256())
+        signature = self._signing_key.sign(
+            plaintext, padding.PKCS1v15(), hashes.SHA256()
+        )
         iv = os.urandom(12)
         encrypted = AESGCM(self._aes_key).encrypt(iv, plaintext, None)
         body = base64.b64encode(iv) + base64.b64encode(encrypted)
@@ -259,7 +306,7 @@ class RockyMountainPowerUtility:
             )
         except error.HTTPError as err:
             _LOGGER.error(
-                "Rocky Mountain Power encrypted POST %s failed with HTTP %s",
+                "Pacific Power encrypted POST %s failed with HTTP %s",
                 path,
                 err.code,
             )
@@ -324,8 +371,13 @@ class RockyMountainPowerUtility:
             },
         )
         self.agreement = (
-            _first(details, "getMeteredAgreementsResponseBody.meteredAgreementList.meteredAgreement")
-            or _first(details, "getMeteredAgreementsResponseBody.agreementList.agreement")
+            _first(
+                details,
+                "getMeteredAgreementsResponseBody.meteredAgreementList.meteredAgreement",
+            )
+            or _first(
+                details, "getMeteredAgreementsResponseBody.agreementList.agreement"
+            )
             or self.account
         )
 
@@ -339,25 +391,6 @@ class RockyMountainPowerUtility:
                 }
             },
         )
-        # {
-        #   "isAMIMeter":true,
-        #   "businessUnitCode":"11441",
-        #   "isAcctAMIEligible":true,
-        #   "displayInvoicedUsage":false,
-        #   "minDailyUsageDate":"2022-03-21",
-        #   "maxDailyUsageDate":"2023-11-22",
-        #   "startDateForAMIAcctView":"2023-11-14",
-        #   "endDateForAMIAcctView":"2023-11-22",
-        #   "operationResult":{
-        #     "returnStatus":1
-        #   },
-        #   "highBillAlertValue":"200",
-        #   "projectedCost":"170",
-        #   "projectedCostHigh":"195",
-        #   "projectedCostLow":"144",
-        #   "noDaysIntoBillingCycle":9,
-        #   "isNetMeterFlag":false
-        # }
         self.forecast = details.get("getMeterTypeResponseBody", {})
         return self.forecast
 
@@ -389,29 +422,32 @@ class RockyMountainPowerUtility:
         #   "missingDataFlag":"N",
         #   "avgTemperature":"62.78"
         # },
-        for d in details.get("getUsageHistoryAndGraphDataV1ResponseBody", {}).get("usageHistory", {}).get("usageHistoryLineItem", []):
-            end_time = arrow.get(datetime.fromisoformat(d["usagePeriodEndDate"]), self.TZ).datetime
+        for d in (
+            details.get("getUsageHistoryAndGraphDataV1ResponseBody", {})
+            .get("usageHistory", {})
+            .get("usageHistoryLineItem", [])
+        ):
+            end_time = _local_midnight(
+                date.fromisoformat(d["usagePeriodEndDate"]), self.TZ
+            )
             try:
                 start_time = end_time - timedelta(days=int(d["elapsedDays"]))
             except KeyError:
                 # elapsedDays doesn't get returned in my API call
                 start_time = end_time.replace(day=1)
-            amount = None
-            try:
-                amount = locale.atof(d.get("invoiceAmount", "").strip("$")) or None
-            except ValueError:
-                pass
-            usage.append({
-                "startTime": start_time,
-                "endTime": end_time - timedelta(seconds=1),
-                "usage": float(d.get("kwhUsageQuantity", 0)),
-                "amount": amount,
-            })
+            usage.append(
+                {
+                    "startTime": start_time,
+                    "endTime": end_time - timedelta(seconds=1),
+                    "usage": float(d.get("kwhUsageQuantity", 0)),
+                    "amount": _parse_currency(d.get("invoiceAmount")),
+                }
+            )
         return usage
 
     def get_usage_by_day(self, months=1):
         usage = []
-        end = arrow.now(self.TZ).date()
+        end = _local_today(self.TZ)
         start = end - timedelta(days=max(1, months or 1) * 31)
         details = self._encrypted_post(
             "/api/energy-usage/getUsageForDateRange",
@@ -437,34 +473,39 @@ class RockyMountainPowerUtility:
         #   "missingDataFlag":"N",
         #   "displayDollarAmount":"Y"
         # },
-        for d in details.get("getUsageForDateRangeResponseBody", {}).get("dailyUsageList", {}).get("usgHistoryLineItem", []):
+        for d in (
+            details.get("getUsageForDateRangeResponseBody", {})
+            .get("dailyUsageList", {})
+            .get("usgHistoryLineItem", [])
+        ):
             usage_date = date.fromisoformat(d["usagePeriodEndDate"])
-            start_time = arrow.get(datetime.combine(usage_date, datetime_time.min), self.TZ).datetime
+            start_time = _local_midnight(usage_date, self.TZ)
             end_time = start_time + timedelta(days=1)
-            amount = None
-            try:
-                amount = locale.atof(d.get("dollerAmount", "").strip("$")) or None
-            except ValueError:
-                pass
-            usage.append({
-                "startTime": start_time,
-                "endTime": end_time - timedelta(seconds=1),
-                "usage": float(d.get("kwhUsageQuantity", 0)),
-                "amount": amount,
-            })
+            usage.append(
+                {
+                    "startTime": start_time,
+                    "endTime": end_time - timedelta(seconds=1),
+                    "usage": float(d.get("kwhUsageQuantity", 0)),
+                    "amount": _parse_currency(d.get("dollerAmount")),
+                }
+            )
         return usage
 
     def get_usage_by_hour(self, days=1):
         usage = []
-        site_idn = _lookup(self.agreement, "siteIDN") or _lookup(self.account, "siteIDN")
+        site_idn = _lookup(self.agreement, "siteIDN") or _lookup(
+            self.account, "siteIDN"
+        )
         register_type = _lookup(self.agreement, "registerType") or "KWH"
-        service_sequence = _lookup(self.agreement, "serviceSequence") or _lookup(self.account, "serviceSequence")
+        service_sequence = _lookup(self.agreement, "serviceSequence") or _lookup(
+            self.account, "serviceSequence"
+        )
         if site_idn is None or service_sequence is None:
             _LOGGER.debug("Hourly usage unavailable: missing site/service fields")
             return usage
 
         for offset in range(max(1, days or 1)):
-            read_date = arrow.now(self.TZ).date() - timedelta(days=offset)
+            read_date = _local_today(self.TZ) - timedelta(days=offset)
             details = self._encrypted_post(
                 "/api/energy-usage/getIntervalUsageForDate",
                 {
@@ -484,19 +525,27 @@ class RockyMountainPowerUtility:
             #   "readTime":"01:00",
             #   "usage":"1.682"
             # },
-            for d in details.get("getIntervalUsageForDateResponseBody", {}).get("response", {}).get("intervalDataResponse", []):
-                end_time = arrow.get(datetime.fromisoformat(f"{d['readDate']}T{d['readTime'].replace('24', '00')}:00"), self.TZ).datetime
-                start_time = end_time - timedelta(hours=1)
-                usage.append({
-                    "startTime": start_time,
-                    "endTime": end_time - timedelta(seconds=1),
-                    "usage": float(d.get("usage", 0)),
-                    "amount": None,
-                })
+            for d in (
+                details.get("getIntervalUsageForDateResponseBody", {})
+                .get("response", {})
+                .get("intervalDataResponse", [])
+            ):
+                end_time = _parse_interval_end(d["readDate"], d["readTime"], self.TZ)
+                start_time = _subtract_elapsed(end_time, timedelta(hours=1))
+                usage.append(
+                    {
+                        "startTime": start_time,
+                        "endTime": _subtract_elapsed(end_time, timedelta(seconds=1)),
+                        "usage": float(d.get("usage", 0)),
+                        "amount": None,
+                    }
+                )
         return usage
 
     def download_daily_usage(self):
-        raise NotImplementedError("Green Button download is not available without a browser session")
+        raise NotImplementedError(
+            "Green Button download is not available without a browser session"
+        )
 
 
 class CannotConnect(Exception):
@@ -546,7 +595,7 @@ class Forecast:
     forecasted_cost: float
     forecasted_cost_low: float
     forecasted_cost_high: float
-    energy_consumption: Optional[float]
+    energy_consumption: float | None
 
 
 @dataclasses.dataclass
@@ -568,21 +617,20 @@ class UsageRead:
     consumption: float  # taken from consumption.value field, in KWH
 
 
-class RockyMountainPower:
-    """Class that can get historical and forecasted usage/cost from Rocky Mountain Power."""
+class PacificPower:
+    """Class that can get historical and forecasted usage/cost from Pacific Power."""
 
     def __init__(
         self,
         username: str,
         password: str,
-        legacy_host: str = "localhost",
     ) -> None:
         """Initialize."""
         self.username: str = username
         self.password: str = password
         self.account = {}
         self.customer_id = None
-        self.utility: RockyMountainPowerUtility = RockyMountainPowerUtility()
+        self.utility: PacificPowerUtility = PacificPowerUtility()
 
     def login(self) -> None:
         """Login to the utility website for access.
@@ -590,15 +638,14 @@ class RockyMountainPower:
         :raises InvalidAuth: if login information is incorrect
         :raises CannotConnect: if we receive any HTTP error
         """
-        self.utility.login(
-            self.username, self.password
-        )
+        self.utility.login(self.username, self.password)
         if not self.account:
             self.account = self.utility.account
         if not self.customer_id:
             self.customer_id = self.utility.user_id
 
     def end_session(self) -> None:
+        """End the logical utility session."""
         self.utility.on_quit()
 
     def get_account(self) -> Account:
@@ -619,13 +666,23 @@ class RockyMountainPower:
         self.utility.get_forecast()
         if self.utility.forecast:
             forecast = self.utility.forecast
-            start_date = arrow.get(date.fromisoformat(forecast["startDateForAMIAcctView"]), self.utility.TZ).datetime
-            end_date = arrow.get(date.fromisoformat(forecast["endDateForAMIAcctView"]), self.utility.TZ).datetime
+            start_date = _local_midnight(
+                date.fromisoformat(forecast["startDateForAMIAcctView"]),
+                self.utility.TZ,
+            )
+            end_date = _local_midnight(
+                date.fromisoformat(forecast["endDateForAMIAcctView"]),
+                self.utility.TZ,
+            )
             energy_consumption = None
             try:
-                energy_consumption = self.get_current_bill_energy_consumption(start_date, end_date)
+                energy_consumption = self.get_current_bill_energy_consumption(
+                    start_date, end_date
+                )
             except Exception:
-                _LOGGER.warning("Unable to fetch current bill energy consumption", exc_info=True)
+                _LOGGER.warning(
+                    "Unable to fetch current bill energy consumption", exc_info=True
+                )
             forecasts.append(
                 Forecast(
                     account=Account(
@@ -635,7 +692,9 @@ class RockyMountainPower:
                     ),
                     start_date=start_date,
                     end_date=end_date,
-                    current_date=arrow.get(date.today(), self.utility.TZ).datetime,
+                    current_date=_local_midnight(
+                        _local_today(self.utility.TZ), self.utility.TZ
+                    ),
                     forecasted_cost=float(forecast.get("projectedCost", 0)),
                     forecasted_cost_low=float(forecast.get("projectedCostLow", 0)),
                     forecasted_cost_high=float(forecast.get("projectedCostHigh", 0)),
@@ -650,15 +709,13 @@ class RockyMountainPower:
         end_date: datetime,
     ) -> float:
         """Get kWh consumption for the current billing period."""
-        today = arrow.now(self.utility.TZ).date()
+        today = _local_today(self.utility.TZ)
         months = max(1, ((today - start_date.date()).days // 31) + 1)
         reads = self.get_cost_reads(AggregateType.DAY, months)
         start = start_date.date()
         end = end_date.date()
         return sum(
-            read.consumption
-            for read in reads
-            if start <= read.end_time.date() <= end
+            read.consumption for read in reads if start <= read.end_time.date() <= end
         )
 
     def _get_account(self) -> Any:
@@ -673,12 +730,12 @@ class RockyMountainPower:
     def get_cost_reads(
         self,
         aggregate_type: AggregateType,
-        period: Optional[int] = 1,
+        period: int | None = 1,
     ) -> list[CostRead]:
         """Get usage and cost data for the selected account in the given date range aggregated by month/day/hour.
 
         The resolution is typically hour, day, or month.
-        Rocky Mountain Power typically keeps historical cost data for 2 years.
+        Pacific Power typically keeps historical cost data for 2 years.
         """
         reads = self._get_dated_data(aggregate_type, period=period)
         reads.sort(key=lambda x: x["startTime"])
@@ -688,13 +745,14 @@ class RockyMountainPower:
                 end_time=read["endTime"],
                 consumption=read["usage"],
                 provided_cost=read["amount"] or 0,
-            ) for read in reads
+            )
+            for read in reads
         ]
 
     def _get_dated_data(
         self,
         aggregate_type: AggregateType,
-        period: Optional[int] = 1,
+        period: int | None = 1,
     ) -> list[Any]:
         if aggregate_type == AggregateType.MONTH:
             return self.utility.get_usage_by_month()

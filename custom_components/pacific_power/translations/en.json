@@ -2,8 +2,8 @@
   "config": {
     "step": {
       "user": {
-        "title": "Rocky Mountain Power",
-        "description": "Make sure multi factor authentication has been disabled.",
+        "title": "Pacific Power",
+        "description": "This integration requires multi-factor authentication to be disabled in your Pacific Power web profile.",
         "data": {
           "username": "Username",
           "password": "Password"
@@ -18,7 +18,7 @@
       }
     },
     "error": {
-      "cannot_connect": "Failed to load Rocky Mountain Power",
+      "cannot_connect": "Failed to load Pacific Power",
       "invalid_auth": "Failed to login"
     },
     "abort": {

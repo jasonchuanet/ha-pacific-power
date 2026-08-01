@@ -1,25 +1,22 @@
-"""Config flow for Rocky Mountain Power integration."""
+"""Config flow for Pacific Power integration."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
-import logging
 from typing import Any
 
 import voluptuous as vol
-
 from homeassistant import config_entries
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
 
 from .const import DOMAIN
-from .rocky_mountain_power import (
+from .pacific_power import (
     CannotConnect,
     InvalidAuth,
-    RockyMountainPower,
+    PacificPower,
 )
-
-_LOGGER = logging.getLogger(__name__)
 
 STEP_USER_DATA_SCHEMA = vol.Schema(
     {
@@ -31,7 +28,7 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
 
 def _validate_login(login_data: dict[str, str]) -> dict[str, str]:
     """Validate login data and return any errors."""
-    api = RockyMountainPower(
+    api = PacificPower(
         login_data[CONF_USERNAME],
         login_data[CONF_PASSWORD],
     )
@@ -47,15 +44,14 @@ def _validate_login(login_data: dict[str, str]) -> dict[str, str]:
     return errors
 
 
-class RockyMountainPowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for RockyMountainPower."""
+class PacificPowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+    """Handle a config flow for PacificPower."""
 
     VERSION = 1
 
     def __init__(self) -> None:
-        """Initialize a new RockyMountainPowerConfigFlow."""
+        """Initialize a new PacificPowerConfigFlow."""
         self.reauth_entry: config_entries.ConfigEntry | None = None
-        self.utility_info: dict[str, Any] | None = None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -71,17 +67,17 @@ class RockyMountainPowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
             errors = await self.hass.async_add_executor_job(_validate_login, user_input)
             if not errors:
-                return self._async_create_rocky_mountain_power_entry(user_input)
+                return self._async_create_pacific_power_entry(user_input)
 
         return self.async_show_form(
             step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
         )
 
     @callback
-    def _async_create_rocky_mountain_power_entry(self, data: dict[str, Any]) -> FlowResult:
+    def _async_create_pacific_power_entry(self, data: dict[str, Any]) -> FlowResult:
         """Create the config entry."""
         return self.async_create_entry(
-            title=f"Rocky Mountain Power ({data[CONF_USERNAME]})",
+            title=f"Pacific Power ({data[CONF_USERNAME]})",
             data=data,
         )
 
@@ -108,7 +104,10 @@ class RockyMountainPowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 await self.hass.config_entries.async_reload(self.reauth_entry.entry_id)
                 return self.async_abort(reason="reauth_successful")
         schema = {
-            vol.Required(CONF_USERNAME): self.reauth_entry.data[CONF_USERNAME],
+            vol.Required(
+                CONF_USERNAME,
+                default=self.reauth_entry.data[CONF_USERNAME],
+            ): str,
             vol.Required(CONF_PASSWORD): str,
         }
         return self.async_show_form(

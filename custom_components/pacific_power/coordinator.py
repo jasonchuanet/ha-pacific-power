@@ -1,6 +1,7 @@
-"""Coordinator to handle Rocky Mountain Power connections."""
-from datetime import datetime, timedelta
+"""Coordinator to handle Pacific Power connections."""
+
 import logging
+from datetime import datetime, timedelta
 from types import MappingProxyType
 from typing import Any, cast
 
@@ -20,20 +21,20 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import CONF_SELENIUM_HOST, DOMAIN
-from .rocky_mountain_power import (
+from .const import DOMAIN
+from .pacific_power import (
     AggregateType,
     CostRead,
     Forecast,
     InvalidAuth,
-    RockyMountainPower,
+    PacificPower,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class RockyMountainPowerCoordinator(DataUpdateCoordinator[dict[str, Forecast]]):
-    """Handle fetching Rocky Mountain Power data, updating sensors and inserting statistics."""
+class PacificPowerCoordinator(DataUpdateCoordinator[dict[str, Forecast]]):
+    """Handle fetching Pacific Power data, updating sensors and inserting statistics."""
 
     def __init__(
         self,
@@ -44,15 +45,14 @@ class RockyMountainPowerCoordinator(DataUpdateCoordinator[dict[str, Forecast]]):
         super().__init__(
             hass,
             _LOGGER,
-            name="Rocky Mountain Power",
-            # Data is updated daily on Rocky Mountain Power.
+            name="Pacific Power",
+            # Data is updated daily on Pacific Power.
             # Refresh every 12h to be at most 12h behind.
             update_interval=timedelta(hours=12),
         )
-        self.api = RockyMountainPower(
+        self.api = PacificPower(
             entry_data[CONF_USERNAME],
             entry_data[CONF_PASSWORD],
-            entry_data.get(CONF_SELENIUM_HOST, "localhost"),
         )
 
         @callback
@@ -77,9 +77,11 @@ class RockyMountainPowerCoordinator(DataUpdateCoordinator[dict[str, Forecast]]):
         except InvalidAuth as err:
             raise ConfigEntryAuthFailed from err
         else:
-            forecasts: list[Forecast] = await self.hass.async_add_executor_job(self.api.get_forecast)
+            forecasts: list[Forecast] = await self.hass.async_add_executor_job(
+                self.api.get_forecast
+            )
             _LOGGER.debug("Updating sensor data with: %s", forecasts)
-            # Because Rocky Mountain Power provides historical usage/cost with a delay of a couple of days
+            # Because Pacific Power provides historical usage/cost with a delay of a couple of days
             # we need to insert data into statistics.
             await self._insert_statistics()
         finally:
@@ -87,16 +89,13 @@ class RockyMountainPowerCoordinator(DataUpdateCoordinator[dict[str, Forecast]]):
         return {forecast.account.utility_account_id: forecast for forecast in forecasts}
 
     async def _insert_statistics(self) -> None:
-        """Insert Rocky Mountain Power statistics."""
+        """Insert Pacific Power statistics."""
         account = await self.hass.async_add_executor_job(self.api.get_account)
-        id_prefix = "_".join(
-            (
-                "elec",
-                account.utility_account_id,
-            )
-        )
+        id_prefix = f"elec_{account.utility_account_id}"
         cost_statistic_id = f"{DOMAIN}:{id_prefix}_energy_cost".replace("-", "_")
-        consumption_statistic_id = f"{DOMAIN}:{id_prefix}_energy_consumption".replace("-", "_")
+        consumption_statistic_id = f"{DOMAIN}:{id_prefix}_energy_consumption".replace(
+            "-", "_"
+        )
         _LOGGER.debug(
             "Updating Statistics for %s and %s",
             cost_statistic_id,
@@ -142,9 +141,7 @@ class RockyMountainPowerCoordinator(DataUpdateCoordinator[dict[str, Forecast]]):
             consumption_sum += cost_read.consumption
 
             cost_statistics.append(
-                StatisticData(
-                    start=start, state=cost_read.provided_cost, sum=cost_sum
-                )
+                StatisticData(start=start, state=cost_read.provided_cost, sum=cost_sum)
             )
             consumption_statistics.append(
                 StatisticData(
@@ -152,13 +149,7 @@ class RockyMountainPowerCoordinator(DataUpdateCoordinator[dict[str, Forecast]]):
                 )
             )
 
-        name_prefix = " ".join(
-            (
-                "Rocky Mountain Power",
-                "elec",
-                account.utility_account_id,
-            )
-        )
+        name_prefix = f"Pacific Power elec {account.utility_account_id}"
         cost_metadata = StatisticMetaData(
             has_mean=False,
             has_sum=True,
@@ -188,7 +179,7 @@ class RockyMountainPowerCoordinator(DataUpdateCoordinator[dict[str, Forecast]]):
     async def _async_get_all_cost_reads(self) -> list[CostRead]:
         """Get all cost reads since account activation but at different resolutions depending on age.
 
-        Rocky Mountain Power serves overlapping ranges for each resolution.
+        Pacific Power serves overlapping ranges for each resolution.
         Keep only one resolution for any point in time so Home Assistant's
         cumulative statistics do not double-count the same consumption.
 
@@ -196,9 +187,15 @@ class RockyMountainPowerCoordinator(DataUpdateCoordinator[dict[str, Forecast]]):
         - day resolution until hourly data begins
         - hour resolution for recent data
         """
-        month_reads = await self.hass.async_add_executor_job(self.api.get_cost_reads, AggregateType.MONTH)
-        day_reads = await self.hass.async_add_executor_job(self.api.get_cost_reads, AggregateType.DAY, 24)
-        hour_reads = await self.hass.async_add_executor_job(self.api.get_cost_reads, AggregateType.HOUR, 60)
+        month_reads = await self.hass.async_add_executor_job(
+            self.api.get_cost_reads, AggregateType.MONTH
+        )
+        day_reads = await self.hass.async_add_executor_job(
+            self.api.get_cost_reads, AggregateType.DAY, 24
+        )
+        hour_reads = await self.hass.async_add_executor_job(
+            self.api.get_cost_reads, AggregateType.HOUR, 60
+        )
 
         day_start = _oldest_start_time(day_reads)
         hour_start = _oldest_start_time(hour_reads)
@@ -219,7 +216,9 @@ class RockyMountainPowerCoordinator(DataUpdateCoordinator[dict[str, Forecast]]):
 
     async def _async_get_recent_cost_reads(self) -> list[CostRead]:
         """Get hourly reads within the past 7 days to allow corrections in data from utilities."""
-        cost_reads = await self.hass.async_add_executor_job(self.api.get_cost_reads, AggregateType.HOUR, 7)
+        cost_reads = await self.hass.async_add_executor_job(
+            self.api.get_cost_reads, AggregateType.HOUR, 7
+        )
         return cost_reads
 
 
