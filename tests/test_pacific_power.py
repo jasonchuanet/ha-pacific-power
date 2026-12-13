@@ -98,6 +98,9 @@ class PacificPowerUtilityTest(unittest.TestCase):
     def test_currency_parser_is_locale_independent(self) -> None:
         """Parse formatted dollar values without changing global locale."""
         self.assertEqual(pacific_power_api._parse_currency("$1,234.56"), 1234.56)
+        self.assertEqual(pacific_power_api._parse_currency("$0.00"), 0.0)
+        self.assertEqual(pacific_power_api._parse_currency(0), 0.0)
+        self.assertIsNone(pacific_power_api._parse_currency(None))
         self.assertIsNone(pacific_power_api._parse_currency(""))
         self.assertIsNone(pacific_power_api._parse_currency("not-a-number"))
 

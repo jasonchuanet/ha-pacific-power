@@ -53,7 +53,17 @@ ruff check custom_components/pacific_power tests
 
 ## Test your code modification
 
-Run the focused unit tests before opening a pull request:
+For the full test suite, use Python 3.14.2 or newer in the 3.14 series and
+install the development dependencies in a virtual environment. The Recorder
+test starts temporary Home Assistant and SQLite instances and mocks the
+Pacific Power API; no utility account is needed. Without Home Assistant, the
+standard-library client tests still run and the Recorder test is skipped.
+
+```shell
+python3 -m pip install -r requirements_dev
+```
+
+Run the tests before opening a pull request:
 
 ```shell
 python3 -m unittest discover -s tests -v

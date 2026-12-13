@@ -36,11 +36,13 @@ def _local_today(timezone: str) -> date:
 
 def _parse_currency(value: Any) -> float | None:
     """Parse a dollar amount without changing the process-wide locale."""
-    cleaned = str(value or "").strip().replace("$", "").replace(",", "")
+    if value is None:
+        return None
+    cleaned = str(value).strip().replace("$", "").replace(",", "")
     if not cleaned:
         return None
     try:
-        return float(cleaned) or None
+        return float(cleaned)
     except ValueError:
         return None
 
@@ -605,7 +607,7 @@ class CostRead:
     start_time: datetime
     end_time: datetime
     consumption: float  # taken from value field, in KWH
-    provided_cost: float  # in $
+    provided_cost: float | None  # in $, if supplied by the provider
 
 
 @dataclasses.dataclass
@@ -744,7 +746,7 @@ class PacificPower:
                 start_time=read["startTime"],
                 end_time=read["endTime"],
                 consumption=read["usage"],
-                provided_cost=read["amount"] or 0,
+                provided_cost=read["amount"],
             )
             for read in reads
         ]

@@ -1,3 +1,4 @@
-black
-homeassistant
-ruff
+black==26.12.0
+homeassistant==2026.12.2
+ruff==0.17.7
+SQLAlchemy==2.1.9

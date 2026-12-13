@@ -1,6 +1,5 @@
 # Pacific Power
 
-[![GitHub Release][releases-shield]][releases]
 [![GitHub Activity][commits-shield]][commits]
 [![License][license-shield]](LICENSE)
 
@@ -28,8 +27,8 @@ Home Assistant custom integration for [Pacific Power][pacific-power].
 
 ### Option 2: Manual installation
 
-1. Download the latest release from [GitHub Releases][releases].
-2. Extract the release and copy `custom_components/pacific_power` to your Home
+1. Download the [main branch ZIP](https://github.com/jasonchuanet/ha-pacific-power/archive/refs/heads/main.zip) or choose **Code → Download ZIP** on GitHub.
+2. Extract the archive and copy `custom_components/pacific_power` to your Home
    Assistant `custom_components` directory:
 
     ```text
@@ -71,6 +70,14 @@ It also imports historical energy usage and cost statistics into Home
 Assistant's recorder when Pacific Power makes the data available. Pacific Power
 may publish usage data a few days after consumption occurs.
 
+Usage normally refreshes the last seven days. After an outage the integration
+requests up to 60 days of hourly data and resumes from the saved total. Older
+gaps outside that window may remain. The provider does not supply hourly
+prices, so the integration imports available daily charges separately from
+hourly kWh, with monthly charges for older history on first import. Missing
+prices are not treated as free power. Previously imported costs are not
+rewritten, including zeroes from older versions.
+
 ## Moving from the Rocky Mountain Power integration
 
 Pacific Power installs as the new Home Assistant domain `pacific_power`. Home
@@ -97,5 +104,3 @@ See the [contribution guidelines](CONTRIBUTING.md).
 [license-shield]: https://img.shields.io/github/license/jasonchuanet/ha-pacific-power.svg?style=for-the-badge
 [maintenance-shield]: https://img.shields.io/badge/maintainer-jasonchuanet-blue.svg?style=for-the-badge
 [pacific-power]: https://www.pacificpower.net
-[releases-shield]: https://img.shields.io/github/release/jasonchuanet/ha-pacific-power.svg?style=for-the-badge
-[releases]: https://github.com/jasonchuanet/ha-pacific-power/releases
